@@ -71,7 +71,7 @@ The installed files go under `~/.local/share/qwen-ui`. The `qwenui` command is l
 qwenui
 ```
 
-By default, `qwenui` starts or attaches to a tmux session named `qwen-entry` for the current working directory.
+By default, `qwenui` starts or attaches to a tmux session named `qwen-ui` for the current working directory.
 
 ### Command options
 

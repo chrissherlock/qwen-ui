@@ -166,7 +166,7 @@ function tmuxArg(value) {
 }
 
 function installMenu() {
-  const session = readArg('--session', process.env.QWEN_ENTRY_SESSION || 'qwen-entry');
+  const session = readArg('--session', process.env.QWEN_ENTRY_SESSION || 'qwen-ui');
   const launcher = readArg('--launcher', '');
   if (!session || !launcher) process.exit(1);
   const current = loadTheme();
@@ -218,7 +218,7 @@ function setTheme(name) {
 }
 
 function applyTheme(name) {
-  const session = readArg('--session', process.env.QWEN_ENTRY_SESSION || 'qwen-entry');
+  const session = readArg('--session', process.env.QWEN_ENTRY_SESSION || 'qwen-ui');
   const launcher = readArg('--launcher', '');
   setTheme(name);
   if (!launcher) process.exit(1);

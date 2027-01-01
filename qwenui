@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 SELF_SCRIPT="$SCRIPT_DIR/$(basename "$SOURCE")"
 
 VERSION="1.0.0"
-SESSION="${QWEN_ENTRY_SESSION:-qwen-entry}"
+SESSION="${QWEN_ENTRY_SESSION:-qwen-ui}"
 REPO="${QWEN_ENTRY_REPO:-}"
 EVENTS="${QWEN_ENTRY_EVENTS:-$HOME/.cache/qwen-entry/events.jsonl}"
 INPUT="${QWEN_ENTRY_INPUT:-$HOME/.cache/qwen-entry/input.jsonl}"
@@ -42,7 +42,7 @@ Usage: qwenui [options]
 Launch the Qwen Code tmux workspace UI.
 
 Options:
-  -s, --session NAME    Use this tmux session name (default: qwen-entry)
+  -s, --session NAME    Use this tmux session name (default: qwen-ui)
   -r, --repo PATH       Set the workspace directory (default: current directory)
   -t, --theme NAME      Select a colour theme
       --list-themes     List available colour themes
