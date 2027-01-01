@@ -1,0 +1,418 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+SELF_SCRIPT="$SCRIPT_DIR/$(basename "$SOURCE")"
+
+VERSION="1.0.0"
+SESSION="${QWEN_ENTRY_SESSION:-qwen-entry}"
+REPO="${QWEN_ENTRY_REPO:-}"
+EVENTS="${QWEN_ENTRY_EVENTS:-$HOME/.cache/qwen-entry/events.jsonl}"
+INPUT="${QWEN_ENTRY_INPUT:-$HOME/.cache/qwen-entry/input.jsonl}"
+TOOL_FILTER="${QWEN_ENTRY_TOOL_FILTER:-$SCRIPT_DIR/qwen-entry-tools.jq}"
+TOOL_FOLLOWER="${QWEN_ENTRY_TOOL_FOLLOWER:-$SCRIPT_DIR/qwen-entry-follow.js}"
+UI_SCRIPT="${QWEN_ENTRY_UI:-$SCRIPT_DIR/qwen-entry-ui.js}"
+BANNER_SCRIPT="${QWEN_ENTRY_BANNER:-$SCRIPT_DIR/qwen-entry-banner.js}"
+COMMAND_MENU="${QWEN_ENTRY_COMMAND_MENU:-$SCRIPT_DIR/qwen-entry-commands.js}"
+THEMES_SCRIPT="${QWEN_ENTRY_THEMES:-$SCRIPT_DIR/qwen-entry-themes.js}"
+TOOL_COLORS="${QWEN_ENTRY_TOOL_COLORS:-$SCRIPT_DIR/qwen-entry-tool-colors.js}"
+BANNER_HEIGHT="${QWEN_ENTRY_BANNER_HEIGHT:-6}"
+MIN_TMUX_VERSION="3.7"
+MIN_NODE_VERSION="22.16.0"
+MIN_JQ_VERSION="1.6"
+MIN_QWEN_VERSION="0.36.0"
+THEME_NAME=""
+NO_ATTACH=0
+THEME_CHANGED=0
+LIST_THEMES=0
+STATUS_ONLY=0
+KILL_SESSION=0
+APPLY_ONLY=0
+
+usage() {
+  cat <<'EOF'
+Usage: qwenui [options]
+
+Launch the Qwen Code tmux workspace UI.
+
+Options:
+  -s, --session NAME    Use this tmux session name (default: qwen-entry)
+  -r, --repo PATH       Set the workspace directory (default: current directory)
+  -t, --theme NAME      Select a colour theme
+      --list-themes     List available colour themes
+      --detach          Start or update the session without attaching
+      --status          Report whether the session is running
+      --kill            Stop the tmux session
+  -h, --help            Show this help
+  -V, --version         Show the version
+EOF
+}
+
+die() {
+  echo "qwenui: $*" >&2
+  exit 1
+}
+
+need_value() {
+  local option="$1"
+  shift
+  [[ $# -ge 1 && -n "${1:-}" ]] || die "option $option requires a value. Run qwenui --help."
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -V|--version)
+      echo "qwenui $VERSION"
+      exit 0
+      ;;
+    -s|--session)
+      need_value "$@"
+      SESSION="$2"
+      shift 2
+      ;;
+    --session=*)
+      SESSION="${1#*=}"
+      [[ -n "$SESSION" ]] || die "option --session requires a value."
+      shift
+      ;;
+    -r|--repo)
+      need_value "$@"
+      REPO="$2"
+      shift 2
+      ;;
+    --repo=*)
+      REPO="${1#*=}"
+      [[ -n "$REPO" ]] || die "option --repo requires a value."
+      shift
+      ;;
+    -t|--theme)
+      need_value "$@"
+      THEME_NAME="$2"
+      shift 2
+      ;;
+    --theme=*)
+      THEME_NAME="${1#*=}"
+      [[ -n "$THEME_NAME" ]] || die "option --theme requires a value."
+      shift
+      ;;
+    --list-themes)
+      LIST_THEMES=1
+      shift
+      ;;
+    --detach|--no-attach)
+      NO_ATTACH=1
+      shift
+      ;;
+    --status)
+      STATUS_ONLY=1
+      shift
+      ;;
+    --kill)
+      KILL_SESSION=1
+      shift
+      ;;
+    --apply-theme)
+      APPLY_ONLY=1
+      shift
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      die "unknown option: $1. Run qwenui --help."
+      ;;
+    *)
+      die "unexpected argument: $1. Run qwenui --help."
+      ;;
+  esac
+done
+
+REPO="${REPO:-$PWD}"
+
+version_ge() {
+  awk -v have="$1" -v need="$2" 'BEGIN {
+    n = split(have, h, ".")
+    m = split(need, r, ".")
+    max = n > m ? n : m
+    for (i = 1; i <= max; i++) {
+      hv = i <= n ? h[i] + 0 : 0
+      rv = i <= m ? r[i] + 0 : 0
+      if (hv > rv) exit 0
+      if (hv < rv) exit 1
+    }
+    exit 0
+  }'
+}
+
+extract_version() {
+  printf '%s\n' "$1" | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1 || true
+}
+
+require_version() {
+  local name="$1" min="$2" raw="$3" have
+  have="$(extract_version "$raw")"
+  if [[ -z "$have" ]]; then
+    echo "qwenui: unable to determine $name version from: $raw" >&2
+    exit 1
+  fi
+  if ! version_ge "$have" "$min"; then
+    echo "qwenui: $name $have is too old; version $min or newer is required." >&2
+    exit 1
+  fi
+}
+
+if [[ "$STATUS_ONLY" -eq 1 || "$KILL_SESSION" -eq 1 ]]; then
+  if ! command -v tmux >/dev/null 2>&1; then
+    die "tmux is required."
+  fi
+  if [[ "$STATUS_ONLY" -eq 1 ]]; then
+    if tmux has-session -t "=$SESSION" 2>/dev/null; then
+      echo "qwenui: session '$SESSION' is running."
+      exit 0
+    fi
+    echo "qwenui: session '$SESSION' is not running."
+    exit 1
+  fi
+  if tmux has-session -t "=$SESSION" 2>/dev/null; then
+    tmux kill-session -t "=$SESSION"
+    echo "qwenui: stopped session '$SESSION'."
+  else
+    echo "qwenui: session '$SESSION' is not running."
+  fi
+  exit 0
+fi
+
+if [[ "$LIST_THEMES" -eq 1 ]]; then
+  if ! command -v node >/dev/null 2>&1; then
+    die "node $MIN_NODE_VERSION or newer is required to list themes."
+  fi
+  if [[ ! -f "$THEMES_SCRIPT" ]]; then
+    die "themes script not found: $THEMES_SCRIPT"
+  fi
+  node "$THEMES_SCRIPT" --list
+  exit 0
+fi
+
+if ! command -v tmux >/dev/null 2>&1; then
+  echo "qwenui: tmux $MIN_TMUX_VERSION or newer is required (for example: brew install tmux)." >&2
+  exit 1
+fi
+require_version "tmux" "$MIN_TMUX_VERSION" "$(tmux -V 2>/dev/null || true)"
+
+if ! command -v qwen >/dev/null 2>&1; then
+  echo "qwenui: qwen-code $MIN_QWEN_VERSION or newer was not found on PATH." >&2
+  exit 1
+fi
+require_version "qwen-code" "$MIN_QWEN_VERSION" "$(qwen --version 2>/dev/null || true)"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "qwenui: node $MIN_NODE_VERSION or newer is required for the UI." >&2
+  exit 1
+fi
+require_version "node" "$MIN_NODE_VERSION" "$(node --version 2>/dev/null || true)"
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "qwenui: jq $MIN_JQ_VERSION or newer is required for the tool-call panel." >&2
+  exit 1
+fi
+require_version "jq" "$MIN_JQ_VERSION" "$(jq --version 2>/dev/null || true)"
+
+if [[ ! -d "$REPO" ]]; then
+  echo "qwenui: repository not found: $REPO" >&2
+  exit 1
+fi
+REPO="$(cd "$REPO" && pwd)"
+
+if [[ ! -f "$TOOL_FILTER" ]]; then
+  echo "qwenui: tool-call filter not found: $TOOL_FILTER" >&2
+  exit 1
+fi
+
+if [[ ! -f "$UI_SCRIPT" ]]; then
+  echo "qwenui: UI script not found: $UI_SCRIPT" >&2
+  exit 1
+fi
+
+if [[ ! -f "$TOOL_FOLLOWER" ]]; then
+  echo "qwenui: tool-call follower not found: $TOOL_FOLLOWER" >&2
+  exit 1
+fi
+
+if [[ ! -f "$BANNER_SCRIPT" ]]; then
+  echo "qwenui: banner script not found: $BANNER_SCRIPT" >&2
+  exit 1
+fi
+
+if [[ ! -f "$COMMAND_MENU" ]]; then
+  echo "qwenui: command menu script not found: $COMMAND_MENU" >&2
+  exit 1
+fi
+
+if [[ ! -f "$THEMES_SCRIPT" ]]; then
+  echo "qwenui: themes script not found: $THEMES_SCRIPT" >&2
+  exit 1
+fi
+
+if [[ ! -f "$TOOL_COLORS" ]]; then
+  echo "qwenui: tool color filter not found: $TOOL_COLORS" >&2
+  exit 1
+fi
+
+if [[ -n "$THEME_NAME" ]]; then
+  if ! THEME_NAME="$(node "$THEMES_SCRIPT" --set "$THEME_NAME" 2>/dev/null)"; then
+    die "unknown theme. Run qwenui --list-themes."
+  fi
+  THEME_CHANGED=1
+fi
+
+mkdir -p "$(dirname "$EVENTS")" "$(dirname "$INPUT")"
+
+QWEN_CMD="qwen --json-file \"$EVENTS\" --input-file \"$INPUT\" --exclude-tools ask_user_question; tmux kill-session -t \"=$SESSION\" 2>/dev/null || true"
+TOOL_CMD="node \"$TOOL_FOLLOWER\" \"$EVENTS\" | jq --unbuffered -C -r -R -f \"$TOOL_FILTER\" | node \"$TOOL_COLORS\""
+UI_CMD="node \"$UI_SCRIPT\" --events \"$EVENTS\" --input \"$INPUT\" --session \"$SESSION\""
+BANNER_CMD="node \"$BANNER_SCRIPT\""
+
+attach_session() {
+  if [[ -n "${TMUX:-}" ]]; then
+    tmux switch-client -t "$SESSION"
+  else
+    tmux attach-session -t "$SESSION"
+  fi
+}
+
+window_index() {
+  tmux list-windows -t "=$SESSION" -F $'#{window_index}\t#{window_name}' 2>/dev/null \
+    | awk -F '\t' -v name="$1" '$2 == name { print $1; exit }'
+}
+
+# Matches Qwen Code's default dark theme palette.
+apply_theme() {
+  local surface="#242428" gray="#A0A0A6" accent="#8B7CF6" border="#3A3A3F" red="#CF6670" index
+  local theme_shell
+  if theme_shell="$(node "$THEMES_SCRIPT" --shell 2>/dev/null)"; then
+    eval "$theme_shell"
+  fi
+  surface="${THEME_SURFACE:-$surface}"
+  gray="${THEME_GRAY:-$gray}"
+  accent="${THEME_ACCENT:-$accent}"
+  border="${THEME_BORDER:-$border}"
+  red="${THEME_RED:-$red}"
+  local border_format="#{?#{==:#{pane_index},0},─#{R:─,#{e|-:#{pane_width},6}}#[range=control|6]#[fg=$red][x]#[default]#[norange], #{pane_title} #{?#{==:#{pane_index},1},#[range=control|3]#[fg=$accent][Commands ▼]#[default]#[norange] #[range=control|2]#[fg=$accent][Themes ▼]#[default]#[norange] #[range=control|4],#[range=control|5]}#[fg=$accent][clear]#[default]#[norange] }"
+  node "$COMMAND_MENU" --install
+  node "$THEMES_SCRIPT" --install --session "$SESSION" --launcher "$SELF_SCRIPT"
+  tmux bind-key -T root MouseDown1Control4 send-keys -t '{mouse}' C-l
+  tmux bind-key -T root MouseDown1Control5 run-shell -b 'tmux send-keys -t "#{pane_id}" -R && tmux clear-history -t "#{pane_id}"'
+  tmux bind-key -T root MouseDown1Control6 run-shell -b 'tmux kill-session -t "#{session_name}"'
+  tmux bind-key -T root MouseDrag1Border resize-pane -M
+  tmux set-option -t "$SESSION" mouse on
+  tmux set-option -t "$SESSION" status-left-length 24
+  tmux set-option -t "$SESSION" status-style "bg=$surface,fg=$gray"
+  tmux set-option -t "$SESSION" status-left-style "bg=$surface,fg=$accent,bold"
+  tmux set-option -t "$SESSION" status-right-style "bg=$surface,fg=$gray"
+  tmux set-option -t "$SESSION" window-status-style "fg=$gray"
+  tmux set-option -t "$SESSION" window-status-current-style "fg=$accent,bold"
+  for index in $(tmux list-windows -t "=$SESSION" -F '#{window_index}' 2>/dev/null); do
+    tmux set-option -w -t "=$SESSION:$index" window-status-format ''
+    tmux set-option -w -t "=$SESSION:$index" window-status-current-format ''
+    tmux set-option -w -t "=$SESSION:$index" pane-border-format "$border_format"
+    tmux set-option -w -t "=$SESSION:$index" pane-border-style "fg=$border"
+    tmux set-option -w -t "=$SESSION:$index" pane-active-border-style "fg=$accent"
+  done
+}
+
+fit_banner() {
+  local index="$1" top_pane
+  top_pane="$(tmux display-message -p -t "=$SESSION:$index.0" '#{pane_id}' 2>/dev/null)" || return 0
+  tmux resize-pane -t "$top_pane" -y "$BANNER_HEIGHT" 2>/dev/null || true
+  tmux set-hook -w -t "=$SESSION:$index" window-resized "resize-pane -t $top_pane -y $BANNER_HEIGHT"
+}
+
+create_ui_window() {
+  local index="$1" height bottom
+  tmux new-window -d -t "$SESSION:$index" -n "qwen-entry" -c "$REPO" "$BANNER_CMD"
+  height="$(tmux display-message -p -t "=$SESSION:$index" '#{window_height}' 2>/dev/null || echo 24)"
+  bottom=$(( height - BANNER_HEIGHT ))
+  if [[ "$bottom" -lt 5 ]]; then
+    bottom=5
+  fi
+  tmux split-window -v -l "$bottom" -t "$SESSION:$index.0" -c "$REPO" "$UI_CMD"
+  tmux split-window -h -l 35% -t "$SESSION:$index.1" -c "$REPO" "$TOOL_CMD"
+  tmux select-pane -t "$SESSION:$index.0" -T ""
+  tmux select-pane -t "$SESSION:$index.1" -T "Qwen Code"
+  tmux select-pane -t "$SESSION:$index.2" -T "Tool calls"
+  tmux set-option -w -t "$SESSION:$index" pane-border-status top
+  fit_banner "$index"
+  tmux select-pane -t "$SESSION:$index.1"
+}
+
+respawn_tool_pane() {
+  local ui_window="$1"
+  if [[ -n "$ui_window" ]]; then
+    tmux respawn-pane -k -t "=$SESSION:$ui_window.2" -c "$REPO" "$TOOL_CMD" 2>/dev/null || true
+  fi
+}
+
+if [[ "$APPLY_ONLY" -eq 1 ]]; then
+  apply_theme
+  respawn_tool_pane "$(window_index "qwen-entry")"
+  exit 0
+fi
+
+if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  UI_WINDOW="$(window_index "qwen-entry")"
+  QWEN_WINDOW="$(window_index "Qwen TUI")"
+
+  if [[ -n "$UI_WINDOW" ]]; then
+    UI_PANES="$(tmux list-panes -t "=$SESSION:$UI_WINDOW" -F '#{pane_id}' 2>/dev/null | wc -l | tr -d ' ')"
+    if [[ "$UI_PANES" -lt 3 && -n "$QWEN_WINDOW" ]]; then
+      tmux kill-window -t "=$SESSION:$UI_WINDOW"
+      create_ui_window "$UI_WINDOW"
+    else
+      fit_banner "$UI_WINDOW"
+    fi
+    tmux select-window -t "=$SESSION:$UI_WINDOW"
+    tmux select-pane -t "=$SESSION:$UI_WINDOW.1"
+  elif [[ -n "$QWEN_WINDOW" ]]; then
+    UI_WINDOW=0
+    [[ "$QWEN_WINDOW" == "0" ]] && UI_WINDOW=1
+    create_ui_window "$UI_WINDOW"
+    tmux select-window -t "=$SESSION:$UI_WINDOW"
+  fi
+
+  apply_theme
+  if [[ "$THEME_CHANGED" -eq 1 ]]; then
+    respawn_tool_pane "$UI_WINDOW"
+  fi
+  if [[ "$NO_ATTACH" -eq 1 ]]; then
+    echo "qwenui: session '$SESSION' is ready."
+  else
+    attach_session
+  fi
+  exit 0
+fi
+
+: > "$EVENTS"
+: > "$INPUT"
+
+tmux new-session -d -s "$SESSION" -n "Qwen TUI" -c "$REPO" "$QWEN_CMD"
+create_ui_window 1
+tmux swap-window -s "$SESSION":0 -t "$SESSION":1
+tmux select-window -t "$SESSION":0
+tmux select-pane -t "$SESSION":0.1
+apply_theme
+if [[ "$NO_ATTACH" -eq 1 ]]; then
+  echo "qwenui: started session '$SESSION'."
+else
+  attach_session
+fi

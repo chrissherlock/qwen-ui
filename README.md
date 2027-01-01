@@ -1,0 +1,141 @@
+# qwen-ui
+
+`qwenui` is a terminal workspace for Qwen Code. It runs Qwen Code in tmux and adds a focused interface around it.
+
+## Features
+
+- Top header with model, authentication, working directory and context files.
+- Three-pane layout with a Qwen Code panel, transcript input and a Tool calls panel.
+- Mouse resizing of the left and right panes.
+- Clickable `[clear]` controls for the Qwen Code and Tool calls panels.
+- Esc and Ctrl+C cancellation for active responses.
+- Clickable `[Commands ▼]` menu with grouped slash commands.
+- Clickable `[Themes ▼]` menu with seven colour themes.
+- Slash command output shown in the Qwen Code panel.
+- Version checks for tmux, Node.js, jq and Qwen Code.
+
+## Requirements
+
+- tmux 3.7 or newer
+- Node.js 22.16.0 or newer
+- jq 1.6 or newer
+- Qwen Code 0.36.0 or newer
+- A UTF-8 terminal with truecolor support
+
+## Install
+
+Run the installer from the repository:
+
+```sh
+./install.sh
+```
+
+The installer checks the required tools and reports missing or outdated versions. If Homebrew is installed, the script offers to install missing Homebrew packages. The script also offers to install the `qwenui` command.
+
+The installed files go under `~/.local/share/qwen-ui`. The `qwenui` command is linked into `~/.local/bin`.
+
+### Installer options
+
+| Option | Description |
+| --- | --- |
+| `-y`, `--yes` | Answer yes to prompts. |
+| `--no-deps` | Skip dependency installation. |
+| `--install-ui` | Install `qwenui` without a prompt. |
+| `--no-ui` | Skip the `qwenui` installation. |
+| `--prefix DIR` | Install under DIR instead of `~/.local`. |
+| `-h`, `--help` | Show help. |
+
+## Usage
+
+```sh
+qwenui
+```
+
+By default, `qwenui` starts or attaches to a tmux session named `qwen-entry` for the current working directory.
+
+### Command options
+
+| Option | Description |
+| --- | --- |
+| `-s`, `--session NAME` | Set the tmux session name. |
+| `-r`, `--repo PATH` | Set the workspace directory. |
+| `-t`, `--theme NAME` | Select a colour theme. |
+| `--list-themes` | List available themes. |
+| `--detach` | Start or update the session without attaching. |
+| `--status` | Report whether the session is running. |
+| `--kill` | Stop the tmux session. |
+| `-h`, `--help` | Show help. |
+| `-V`, `--version` | Show the version. |
+
+Examples:
+
+```sh
+qwenui --repo ~/repos/entry
+qwenui --session work --repo ~/repos/work
+qwenui --theme Nord
+qwenui --list-themes
+qwenui --status
+qwenui --kill
+qwenui --detach
+```
+
+## Panel controls
+
+- `[Commands ▼]` opens the command menu. Select a group, then select a command. The command is added to the text prompt.
+- `[Themes ▼]` opens the theme menu. Select a theme to apply it immediately.
+- `[clear]` clears the output for its panel.
+- `[x]` closes the tmux session.
+- Drag the vertical divider to resize the lower panes.
+
+## Themes
+
+Available themes:
+
+- Midnight
+- Nord
+- Gruvbox
+- Ocean
+- Forest
+- Rose
+- Mono
+
+Theme colours apply to tmux borders, the status bar, the header, the Qwen Code panel and the Tool calls panel. The selected theme is stored in `~/.config/qwen-ui/theme` and restored on the next launch.
+
+## Environment variables
+
+| Variable | Description |
+| --- | --- |
+| `QWEN_ENTRY_SESSION` | Default tmux session name. |
+| `QWEN_ENTRY_REPO` | Default workspace directory. |
+| `QWEN_ENTRY_THEME_FILE` | Custom theme file path. |
+| `QWEN_ENTRY_BANNER_HEIGHT` | Header height in rows. Default is 6. |
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `qwenui` | Main launcher and option parser. |
+| `qwen-entry-banner.js` | Top banner rendering. |
+| `qwen-entry-ui.js` | Qwen Code panel and input handling. |
+| `qwen-entry-follow.js` | Event stream follower for the Tool calls panel. |
+| `qwen-entry-tools.jq` | Tool call formatter. |
+| `qwen-entry-tool-colors.js` | Live tool panel colour mapping. |
+| `qwen-entry-commands.js` | Command menu definition and binding installer. |
+| `qwen-entry-themes.js` | Theme palettes and theme menu installer. |
+| `install.sh` | Dependency check and installer. |
+| `package.json` | CommonJS marker for Node.js. |
+
+## Uninstall
+
+Remove the installed files and command link:
+
+```sh
+rm -rf ~/.local/share/qwen-ui
+rm -f ~/.local/bin/qwenui
+```
+
+To remove the saved theme, run:
+
+```sh
+rm -f ~/.config/qwen-ui/theme ~/.cache/qwen-entry/theme
+```
