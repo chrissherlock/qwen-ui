@@ -606,17 +606,22 @@ function formatTokenCount(value) {
 
 function buildTokenStatusText() {
   const parts = [];
-  if (promptTokens > 0) {
-    const windowSize = contextWindowSize > 0 ? contextWindowSize : DEFAULT_CONTEXT_WINDOW;
-    const percent = (promptTokens / windowSize) * 100;
-    parts.push(`Context ${formatTokenCount(promptTokens)}/${formatTokenCount(windowSize)} (${percent.toFixed(1)}%)`);
-  }
-  if (usageTotals.input > 0 || usageTotals.output > 0 || usageTotals.cached > 0) {
-    parts.push(`session input ${formatTokenCount(usageTotals.input)} (cached ${formatTokenCount(usageTotals.cached)})`);
-    parts.push(`session output ${formatTokenCount(usageTotals.output)}`);
-  }
+  const windowSize = contextWindowSize > 0 ? contextWindowSize : DEFAULT_CONTEXT_WINDOW;
+  const percent = promptTokens > 0 ? (promptTokens / windowSize) * 100 : 0;
+  parts.push(`Context ${formatTokenCount(promptTokens)}/${formatTokenCount(windowSize)} (${percent.toFixed(1)}%)`);
+  parts.push(`session input ${formatTokenCount(usageTotals.input)} (cached ${formatTokenCount(usageTotals.cached)})`);
+  parts.push(`session output ${formatTokenCount(usageTotals.output)}`);
   if (planStatusText) parts.push(planStatusText);
   return parts.join(' · ');
+}
+
+function initializeTokenStatus() {
+  const settings = readJsonFile(SETTINGS_PATH);
+  if (settings && settings.model && typeof settings.model === 'object' && typeof settings.model.name === 'string') {
+    currentModel = settings.model.name;
+  }
+  contextWindowSize = contextWindowForModel(currentModel);
+  scheduleTokenStatusUpdate();
 }
 
 async function refreshPlanQuota() {
@@ -641,12 +646,17 @@ function applyTokenStatus() {
   if (!SESSION) return;
   const text = buildTokenStatusText();
   if (text === lastTokenStatus) return;
-  lastTokenStatus = text;
   try {
     execFileSync('tmux', ['set-option', '-t', `=${SESSION}:`, '@qwen-tokens', text], { stdio: 'ignore' });
-    execFileSync('tmux', ['refresh-client', '-S'], { stdio: 'ignore' });
   } catch {
     // Keep the UI alive if tmux is unavailable.
+    return;
+  }
+  lastTokenStatus = text;
+  try {
+    execFileSync('tmux', ['refresh-client', '-S'], { stdio: 'ignore' });
+  } catch {
+    // Status updates still render on the next tmux refresh.
   }
 }
 
@@ -1142,6 +1152,7 @@ setInterval(() => {
     scheduleRender();
   }
 }, 250);
+initializeTokenStatus();
 pollEvents();
 pollUsage();
 refreshPlanQuota();
