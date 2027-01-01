@@ -50,9 +50,11 @@ Run the installer from the repository:
 ./install.sh
 ```
 
-The installer checks the required tools and reports missing or outdated versions. If Homebrew is installed, the script offers to install missing Homebrew packages. The script also offers to install the `qwenui` command.
+The installer checks the required tools and reports missing or outdated versions. On macOS it detects Homebrew. On Linux it detects `apt-get` (Debian/Ubuntu), `dnf` or `yum` (Fedora/RHEL), `pacman` (Arch), `zypper` (openSUSE), or `apk` (Alpine). If packages are missing, the script prompts to install them with the detected package manager. The script also prompts to install the `qwenui` command.
 
 The installed files go under `~/.local/share/qwen-ui`. The `qwenui` command is linked into `~/.local/bin`.
+
+If a Linux distribution provides a Node.js older than 22.16.0, install a newer Node.js from nodejs.org or NodeSource.
 
 ### Installer options
 

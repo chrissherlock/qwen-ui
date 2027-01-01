@@ -138,12 +138,126 @@ have_version() {
   [[ -n "$have" ]] && version_ge "$have" "$min"
 }
 
-BREW_PACKAGES=()
+SYSTEM_PACKAGES=()
 NEED_NPM_QWEN=0
 MISSING_LABELS=()
+OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
+PKG_MANAGER=""
+
+if [[ "$OS_NAME" == "Darwin" ]]; then
+  if command -v brew >/dev/null 2>&1; then
+    PKG_MANAGER="brew"
+  fi
+else
+  for candidate in apt-get dnf yum pacman zypper apk; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      PKG_MANAGER="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$PKG_MANAGER" ]] && command -v brew >/dev/null 2>&1; then
+    PKG_MANAGER="brew"
+  fi
+fi
+
+package_manager_label() {
+  case "$PKG_MANAGER" in
+    brew) echo "Homebrew" ;;
+    apt-get) echo "apt-get (Debian/Ubuntu)" ;;
+    dnf) echo "dnf (Fedora/RHEL)" ;;
+    yum) echo "yum (RHEL/CentOS)" ;;
+    pacman) echo "pacman (Arch)" ;;
+    zypper) echo "zypper (openSUSE)" ;;
+    apk) echo "apk (Alpine)" ;;
+    *) echo "none" ;;
+  esac
+}
+
+add_system_package() {
+  local package="$1" index=0
+  while [[ "$index" -lt "${#SYSTEM_PACKAGES[@]}" ]]; do
+    if [[ "${SYSTEM_PACKAGES[$index]}" == "$package" ]]; then
+      return 0
+    fi
+    index=$((index + 1))
+  done
+  SYSTEM_PACKAGES+=("$package")
+}
+
+package_for_manager() {
+  local tool="$1"
+  case "$tool" in
+    node)
+      case "$PKG_MANAGER" in
+        brew) echo "node" ;;
+        *) echo "nodejs" ;;
+      esac
+      ;;
+    *) echo "$tool" ;;
+  esac
+}
+
+mapped_packages() {
+  local index=0 package
+  while [[ "$index" -lt "${#SYSTEM_PACKAGES[@]}" ]]; do
+    package="$(package_for_manager "${SYSTEM_PACKAGES[$index]}")"
+    if [[ "$index" -gt 0 ]]; then
+      printf ' '
+    fi
+    printf '%s' "$package"
+    index=$((index + 1))
+  done
+}
+
+print_manual_install() {
+  local packages
+  packages="$(mapped_packages)"
+  if [[ -n "$packages" ]]; then
+    case "$PKG_MANAGER" in
+      brew) echo "Install with: brew install $packages" ;;
+      apt-get) echo "Install with: sudo apt-get update && sudo apt-get install -y $packages" ;;
+      dnf) echo "Install with: sudo dnf install -y $packages" ;;
+      yum) echo "Install with: sudo yum install -y $packages" ;;
+      pacman) echo "Install with: sudo pacman -S --needed $packages" ;;
+      zypper) echo "Install with: sudo zypper install $packages" ;;
+      apk) echo "Install with: sudo apk add $packages" ;;
+      *)
+        echo "Missing packages: ${SYSTEM_PACKAGES[*]}"
+        ;;
+    esac
+  fi
+  if [[ "$NEED_NPM_QWEN" -eq 1 ]]; then
+    echo "Install qwen-code with: npm install -g @qwen-code/qwen-code"
+  fi
+}
+
+run_system_install() {
+  local packages
+  packages="$(mapped_packages)"
+  [[ -n "$packages" ]] || return 0
+  local sudo_cmd=""
+  if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    if command -v sudo >/dev/null 2>&1; then
+      sudo_cmd="sudo"
+    else
+      echo "sudo is required to install packages with $PKG_MANAGER." >&2
+      return 1
+    fi
+  fi
+  echo "Installing packages with $(package_manager_label): $packages"
+  case "$PKG_MANAGER" in
+    brew) brew install $packages ;;
+    apt-get) $sudo_cmd apt-get update && $sudo_cmd apt-get install -y $packages ;;
+    dnf) $sudo_cmd dnf install -y $packages ;;
+    yum) $sudo_cmd yum install -y $packages ;;
+    pacman) $sudo_cmd pacman -S --needed --noconfirm $packages ;;
+    zypper) $sudo_cmd zypper --non-interactive install $packages ;;
+    apk) $sudo_cmd apk add --no-cache $packages ;;
+  esac
+}
 
 if ! have_version tmux "$MIN_TMUX_VERSION" "-V"; then
-  BREW_PACKAGES+=("tmux")
+  add_system_package "tmux"
   if command -v tmux >/dev/null 2>&1; then
     MISSING_LABELS+=("tmux $MIN_TMUX_VERSION or newer")
   else
@@ -152,7 +266,7 @@ if ! have_version tmux "$MIN_TMUX_VERSION" "-V"; then
 fi
 
 if ! have_version node "$MIN_NODE_VERSION" "--version"; then
-  BREW_PACKAGES+=("node")
+  add_system_package "node"
   if command -v node >/dev/null 2>&1; then
     MISSING_LABELS+=("node $MIN_NODE_VERSION or newer")
   else
@@ -161,7 +275,7 @@ if ! have_version node "$MIN_NODE_VERSION" "--version"; then
 fi
 
 if ! have_version jq "$MIN_JQ_VERSION" "--version"; then
-  BREW_PACKAGES+=("jq")
+  add_system_package "jq"
   if command -v jq >/dev/null 2>&1; then
     MISSING_LABELS+=("jq $MIN_JQ_VERSION or newer")
   else
@@ -178,12 +292,14 @@ if ! have_version qwen "$MIN_QWEN_VERSION" "--version"; then
   fi
 fi
 
-HAS_BREW=0
-if command -v brew >/dev/null 2>&1; then
-  HAS_BREW=1
-  echo "Homebrew: detected at $(command -v brew)"
+if [[ "$NEED_NPM_QWEN" -eq 1 ]] && ! command -v npm >/dev/null 2>&1; then
+  add_system_package "npm"
+fi
+
+if [[ -n "$PKG_MANAGER" ]]; then
+  echo "Package manager: $(package_manager_label) at $(command -v "$PKG_MANAGER")"
 else
-  echo "Homebrew: not detected."
+  echo "Package manager: not detected."
 fi
 
 if [[ "${#MISSING_LABELS[@]}" -gt 0 ]]; then
@@ -191,24 +307,30 @@ if [[ "${#MISSING_LABELS[@]}" -gt 0 ]]; then
   printf '  - %s\n' "${MISSING_LABELS[@]}"
   if [[ "$INSTALL_DEPS" -eq 0 ]]; then
     echo "Skipping dependency installation (--no-deps)."
-  elif [[ "$HAS_BREW" -eq 0 ]]; then
-    echo "Homebrew is not installed. Install the dependencies manually."
-    if [[ "${#BREW_PACKAGES[@]}" -gt 0 ]]; then
-      echo "Install with your package manager: ${BREW_PACKAGES[*]}"
+  elif [[ -z "$PKG_MANAGER" ]]; then
+    if [[ "$OS_NAME" == "Darwin" ]]; then
+      echo "Homebrew is not installed. Install Homebrew from https://brew.sh or install the missing tools manually."
+    else
+      echo "No supported package manager was detected. Install the missing packages manually."
     fi
-    if [[ "$NEED_NPM_QWEN" -eq 1 ]]; then
-      echo "Install qwen-code with: npm install -g @qwen-code/qwen-code"
-    fi
-  elif confirm "Install missing dependencies with Homebrew? [y/N] " n; then
-    if [[ "${#BREW_PACKAGES[@]}" -gt 0 ]]; then
-      brew install "${BREW_PACKAGES[@]}"
-    fi
-    if [[ "$NEED_NPM_QWEN" -eq 1 ]]; then
-      if command -v npm >/dev/null 2>&1; then
-        npm install -g @qwen-code/qwen-code
-      else
-        echo "npm is not available. Install node and npm, then run: npm install -g @qwen-code/qwen-code" >&2
+    print_manual_install
+  elif confirm "Install missing dependencies with $(package_manager_label)? [y/N] " n; then
+    if run_system_install; then
+      if [[ "$NEED_NPM_QWEN" -eq 1 ]]; then
+        if command -v npm >/dev/null 2>&1; then
+          if ! npm install -g @qwen-code/qwen-code; then
+            echo "Could not install qwen-code with npm. Run: npm install -g @qwen-code/qwen-code" >&2
+          fi
+        else
+          echo "npm is not available. Install node and npm, then run: npm install -g @qwen-code/qwen-code" >&2
+        fi
       fi
+      if ! have_version node "$MIN_NODE_VERSION" "--version"; then
+        echo "Node.js is still older than $MIN_NODE_VERSION. Install a newer Node.js from https://nodejs.org or NodeSource." >&2
+      fi
+    else
+      echo "Dependency installation failed. Install the missing packages manually." >&2
+      print_manual_install
     fi
   else
     echo "Skipping dependency installation."
