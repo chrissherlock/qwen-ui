@@ -262,12 +262,12 @@ function render() {
   rowsOut.push(statusRow);
   rowsOut.push(inputRow);
 
-  let out = '\x1b[H';
+  let out = '\x1b[?25l\x1b[H';
   for (let i = 0; i < rowsOut.length; i++) {
     out += rowsOut[i] + '\x1b[K';
     if (i < rowsOut.length - 1) out += '\r\n';
   }
-  out += `\x1b[${height};${Math.max(1, cursorCol)}H`;
+  out += `\x1b[${height};${Math.max(1, cursorCol)}H\x1b[?25h`;
   process.stdout.write(out);
 }
 
@@ -1163,7 +1163,7 @@ function cleanup() {
 
 const decoder = new StringDecoder('utf8');
 
-process.stdout.write('\x1b[?1049h\x1b[?25l');
+process.stdout.write('\x1b[?1049h\x1b[?25h');
 process.stdin.setRawMode(true);
 process.stdin.resume();
 process.stdin.on('data', (chunk) => handleKeys(decoder.write(chunk)));
