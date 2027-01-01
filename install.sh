@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+if [[ -n "$SCRIPT_SOURCE" && -e "$SCRIPT_SOURCE" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" 2>/dev/null && pwd || true)"
+fi
+REPO_OWNER="chrissherlock"
+REPO_NAME="qwen-ui"
+REPO_BRANCH="main"
+ARCHIVE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/${REPO_BRANCH}.tar.gz"
+SOURCE_DIR=""
+TMP_DIR=""
 PREFIX="${PREFIX:-$HOME/.local}"
 ASSUME_YES=0
 INSTALL_DEPS=1
@@ -215,18 +225,45 @@ if [[ -z "$INSTALL_UI" ]]; then
   fi
 fi
 
+cleanup() {
+  if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+    rm -rf "$TMP_DIR"
+  fi
+}
+
+trap cleanup EXIT
+
+prepare_sources() {
+  if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/qwenui" ]]; then
+    SOURCE_DIR="$SCRIPT_DIR"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || die "curl is required for a remote installation."
+  command -v tar >/dev/null 2>&1 || die "tar is required for a remote installation."
+  TMP_DIR="$(mktemp -d)"
+  echo "Downloading $REPO_NAME from GitHub..."
+  curl -fsSL "$ARCHIVE_URL" -o "$TMP_DIR/repo.tar.gz" || die "failed to download $ARCHIVE_URL"
+  tar -xzf "$TMP_DIR/repo.tar.gz" -C "$TMP_DIR" || die "failed to extract $ARCHIVE_URL"
+  local extracted
+  extracted="$(find "$TMP_DIR" -maxdepth 1 -type d -name "${REPO_NAME}-*" | head -n 1)"
+  [[ -n "$extracted" ]] || die "failed to find the extracted $REPO_NAME directory."
+  SOURCE_DIR="$extracted"
+}
+
 if [[ "$INSTALL_UI" -eq 0 ]]; then
   echo "Skipping qwenui installation."
   exit 0
 fi
+
+prepare_sources
 
 SHARE_DIR="$PREFIX/share/qwen-ui"
 BIN_DIR="$PREFIX/bin"
 mkdir -p "$SHARE_DIR" "$BIN_DIR"
 
 for file in "${RUNTIME_FILES[@]}"; do
-  [[ -f "$SCRIPT_DIR/$file" ]] || die "missing runtime file: $SCRIPT_DIR/$file"
-  cp -f "$SCRIPT_DIR/$file" "$SHARE_DIR/$file"
+  [[ -f "$SOURCE_DIR/$file" ]] || die "missing runtime file: $SOURCE_DIR/$file"
+  cp -f "$SOURCE_DIR/$file" "$SHARE_DIR/$file"
 done
 chmod +x "$SHARE_DIR/qwenui"
 ln -sf "$SHARE_DIR/qwenui" "$BIN_DIR/qwenui"

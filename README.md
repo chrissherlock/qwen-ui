@@ -24,6 +24,24 @@
 
 ## Install
 
+### Install with curl
+
+Run this command to install the latest version:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/chrissherlock/qwen-ui/main/install.sh | bash
+```
+
+To answer yes to prompts, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/chrissherlock/qwen-ui/main/install.sh | bash -s -- --yes
+```
+
+The remote installer downloads the source archive from GitHub into a temporary directory. Then it installs the files into `~/.local/share/qwen-ui` and links `qwenui` into `~/.local/bin`.
+
+### Install from a clone
+
 Run the installer from the repository:
 
 ```sh
