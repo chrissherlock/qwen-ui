@@ -1,5 +1,7 @@
 # qwen-ui
 
+![qwen-ui screenshot](screenshot.png)
+
 `qwenui` is a terminal workspace for Qwen Code. It runs Qwen Code in tmux and adds a focused interface around it.
 
 ## Features
