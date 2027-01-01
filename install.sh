@@ -30,6 +30,7 @@ RUNTIME_FILES=(
   qwen-entry-themes.js
   qwen-entry-tool-colors.js
   qwen-entry-help.js
+  qwen-entry-plan.js
 )
 
 usage() {

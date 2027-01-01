@@ -7,6 +7,7 @@ const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { execFileSync } = require('child_process');
 const { loadTheme } = require(path.join(__dirname, 'qwen-entry-themes.js'));
+const planQuota = require(path.join(__dirname, 'qwen-entry-plan.js'));
 
 function readArg(name, fallback) {
   const idx = process.argv.indexOf(name);
@@ -17,6 +18,11 @@ function readArg(name, fallback) {
 const EVENTS_PATH = readArg('--events', path.join(os.homedir(), '.cache/qwen-entry/events.jsonl'));
 const INPUT_PATH = readArg('--input', path.join(os.homedir(), '.cache/qwen-entry/input.jsonl'));
 const SESSION = readArg('--session', process.env.QWEN_ENTRY_SESSION || '');
+const QWEN_HOME = process.env.QWEN_HOME || path.join(os.homedir(), '.qwen');
+const SETTINGS_PATH = path.join(QWEN_HOME, 'settings.json');
+const MODEL_REGISTRY_PATH = path.join(QWEN_HOME, 'model-registry.json');
+const USAGE_DIR = path.join(QWEN_HOME, 'usage');
+const DEFAULT_CONTEXT_WINDOW = 1000000;
 
 const TOOL_STATUS = {
   run_shell_command: 'Running command',
@@ -83,6 +89,18 @@ let questionReturnTarget = null;
 let eventsOffset = 0;
 let eventsRemainder = '';
 let conversationEventCount = 0;
+let sessionIdValue = '';
+let currentModel = '';
+let contextWindowSize = 0;
+let promptTokens = 0;
+let usageTotals = { input: 0, output: 0, cached: 0 };
+let usageFilePath = '';
+let usageOffset = 0;
+let usageRemainder = '';
+let tokenStatusTimer = null;
+let lastTokenStatus = null;
+let planStatusText = '';
+let planRefreshInFlight = false;
 
 function codePointLength(value) {
   let count = 0;
@@ -544,8 +562,178 @@ function respondApproval(allowed) {
   }
 }
 
+function readJsonFile(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function contextWindowForModel(modelName) {
+  const settings = readJsonFile(SETTINGS_PATH);
+  let target = modelName;
+  if (!target && settings && settings.model && typeof settings.model === 'object') {
+    target = settings.model.name || '';
+  }
+  if (settings && target) {
+    const providers = settings.modelProviders || {};
+    for (const entries of Object.values(providers)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (entry.id !== target && entry.name !== target) continue;
+        const size = (entry.generationConfig && entry.generationConfig.contextWindowSize) || entry.contextWindowSize;
+        if (typeof size === 'number' && size > 0) return size;
+      }
+    }
+  }
+  if (target) {
+    const registry = readJsonFile(MODEL_REGISTRY_PATH);
+    const entry = registry && registry.models && registry.models[target];
+    if (entry && typeof entry.context === 'number' && entry.context > 0) return entry.context;
+  }
+  return DEFAULT_CONTEXT_WINDOW;
+}
+
+function formatTokenCount(value) {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  if (value >= 1000000) return `${(value / 1000000).toFixed(1)}M`;
+  if (value >= 10000) return `${Math.round(value / 1000)}k`;
+  if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(Math.round(value));
+}
+
+function buildTokenStatusText() {
+  const parts = [];
+  if (promptTokens > 0) {
+    const windowSize = contextWindowSize > 0 ? contextWindowSize : DEFAULT_CONTEXT_WINDOW;
+    const percent = (promptTokens / windowSize) * 100;
+    parts.push(`Context ${formatTokenCount(promptTokens)}/${formatTokenCount(windowSize)} (${percent.toFixed(1)}%)`);
+  }
+  if (usageTotals.input > 0 || usageTotals.output > 0 || usageTotals.cached > 0) {
+    parts.push(`session input ${formatTokenCount(usageTotals.input)} (cached ${formatTokenCount(usageTotals.cached)})`);
+    parts.push(`session output ${formatTokenCount(usageTotals.output)}`);
+  }
+  if (planStatusText) parts.push(planStatusText);
+  return parts.join(' · ');
+}
+
+async function refreshPlanQuota() {
+  if (planRefreshInFlight) return;
+  planRefreshInFlight = true;
+  try {
+    const result = await planQuota.fetchPlanQuota();
+    if (result.status === 'error' && planStatusText) return;
+    const next = planQuota.buildPlanStatusText(result);
+    if (next !== planStatusText) {
+      planStatusText = next;
+      scheduleTokenStatusUpdate();
+    }
+  } catch {
+    // Keep the previous quota text on unexpected failures.
+  } finally {
+    planRefreshInFlight = false;
+  }
+}
+
+function applyTokenStatus() {
+  if (!SESSION) return;
+  const text = buildTokenStatusText();
+  if (text === lastTokenStatus) return;
+  lastTokenStatus = text;
+  try {
+    execFileSync('tmux', ['set-option', '-t', `=${SESSION}:`, '@qwen-tokens', text], { stdio: 'ignore' });
+    execFileSync('tmux', ['refresh-client', '-S'], { stdio: 'ignore' });
+  } catch {
+    // Keep the UI alive if tmux is unavailable.
+  }
+}
+
+function scheduleTokenStatusUpdate() {
+  if (tokenStatusTimer) return;
+  tokenStatusTimer = setTimeout(() => {
+    tokenStatusTimer = null;
+    applyTokenStatus();
+  }, 150);
+}
+
+function resetUsageTracking() {
+  promptTokens = 0;
+  usageTotals = { input: 0, output: 0, cached: 0 };
+  usageFilePath = '';
+  usageOffset = 0;
+  usageRemainder = '';
+  lastTokenStatus = null;
+}
+
+function usagePathForNow() {
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return path.join(USAGE_DIR, `token-usage-${month}.jsonl`);
+}
+
+function pollUsage() {
+  if (!sessionIdValue) return;
+  const file = usagePathForNow();
+  if (file !== usageFilePath) {
+    usageFilePath = file;
+    usageOffset = 0;
+    usageRemainder = '';
+  }
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return;
+  }
+  if (stat.size < usageOffset) {
+    usageOffset = 0;
+    usageRemainder = '';
+  }
+  if (stat.size <= usageOffset) return;
+
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const length = stat.size - usageOffset;
+    const buffer = Buffer.allocUnsafe(length);
+    const read = fs.readSync(fd, buffer, 0, length, usageOffset);
+    usageOffset += read;
+    const chunk = usageRemainder + buffer.subarray(0, read).toString('utf8');
+    const lines = chunk.split('\n');
+    usageRemainder = lines.pop() || '';
+    let changed = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let record;
+      try {
+        record = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      if (!record || record.sessionId !== sessionIdValue) continue;
+      usageTotals.input += Number(record.inputTokens) || 0;
+      usageTotals.output += Number(record.outputTokens) || 0;
+      usageTotals.cached += Number(record.cachedTokens) || 0;
+      changed = true;
+    }
+    if (changed) scheduleTokenStatusUpdate();
+  } catch {
+    // Keep polling if the usage file is temporarily unavailable.
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 function handleEvent(ev) {
   if (!ev || typeof ev !== 'object') return;
+  if (typeof ev.session_id === 'string' && ev.session_id && ev.session_id !== sessionIdValue) {
+    sessionIdValue = ev.session_id;
+    resetUsageTracking();
+    scheduleTokenStatusUpdate();
+  }
   if (ev.type === 'user' || ev.type === 'assistant' || ev.type === 'stream_event' || ev.type === 'result') {
     conversationEventCount++;
   }
@@ -605,7 +793,21 @@ function handleEvent(ev) {
       }
     }
   } else if (ev.type === 'assistant') {
-    const content = ev.message && ev.message.content;
+    const message = ev.message || {};
+    const usage = message.usage;
+    if (usage && typeof usage === 'object') {
+      const inputTokens = Number(usage.input_tokens) || 0;
+      const outputTokens = Number(usage.output_tokens) || 0;
+      if (inputTokens > 0 || outputTokens > 0) {
+        if (inputTokens > 0) promptTokens = inputTokens;
+        if (!contextWindowSize || (typeof message.model === 'string' && message.model && message.model !== currentModel)) {
+          if (typeof message.model === 'string' && message.model) currentModel = message.model;
+          contextWindowSize = contextWindowForModel(currentModel);
+        }
+        scheduleTokenStatusUpdate();
+      }
+    }
+    const content = message.content;
     if (Array.isArray(content)) {
       const toolUses = content.filter((block) => block && block.type === 'tool_use');
       if (toolUses.length > 0) {
@@ -639,7 +841,11 @@ function handleEvent(ev) {
     }
   } else if (ev.type === 'control_response') {
     const requestId = ev.response && ev.response.request_id;
-    if (typeof requestId === 'string') resolveQuestionRequest(requestId);
+    if (typeof requestId === 'string') {
+      const approvalIndex = approvalQueue.findIndex((item) => item.requestId === requestId);
+      if (approvalIndex >= 0) approvalQueue.splice(approvalIndex, 1);
+      resolveQuestionRequest(requestId);
+    }
   }
   scheduleRender();
 }
@@ -927,6 +1133,8 @@ process.on('SIGINT', () => {
 process.on('exit', cleanup);
 
 setInterval(pollEvents, 50);
+setInterval(pollUsage, 500);
+setInterval(refreshPlanQuota, 300000);
 setInterval(() => {
   const theme = loadTheme();
   if (!currentTheme || theme.name !== currentTheme.name) {
@@ -935,4 +1143,6 @@ setInterval(() => {
   }
 }, 250);
 pollEvents();
+pollUsage();
+refreshPlanQuota();
 scheduleRender();

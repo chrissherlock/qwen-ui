@@ -325,7 +325,8 @@ apply_theme() {
   tmux bind-key -T root MouseDown1Control6 run-shell -b 'tmux kill-session -t "#{session_name}"'
   tmux bind-key -T root MouseDrag1Border resize-pane -M
   tmux set-option -t "$SESSION" mouse on
-  tmux set-option -t "$SESSION" status-left-length 24
+  tmux set-option -t "$SESSION" status-left-length 160
+  tmux set-option -t "$SESSION" status-left "[#{session_name}]#{?#{@qwen-tokens}, #{@qwen-tokens},} "
   tmux set-option -t "$SESSION" status-style "bg=$surface,fg=$gray"
   tmux set-option -t "$SESSION" status-left-style "bg=$surface,fg=$accent,bold"
   tmux set-option -t "$SESSION" status-right-style default
