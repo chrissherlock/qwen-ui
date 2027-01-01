@@ -284,7 +284,7 @@ fi
 
 mkdir -p "$(dirname "$EVENTS")" "$(dirname "$INPUT")"
 
-QWEN_CMD="qwen --json-file \"$EVENTS\" --input-file \"$INPUT\" --exclude-tools ask_user_question; tmux kill-session -t \"=$SESSION\" 2>/dev/null || true"
+QWEN_CMD="qwen --json-file \"$EVENTS\" --input-file \"$INPUT\"; tmux kill-session -t \"=$SESSION\" 2>/dev/null || true"
 TOOL_CMD="node \"$TOOL_FOLLOWER\" \"$EVENTS\" | jq --unbuffered -C -r -R -f \"$TOOL_FILTER\" | node \"$TOOL_COLORS\""
 UI_CMD="node \"$UI_SCRIPT\" --events \"$EVENTS\" --input \"$INPUT\" --session \"$SESSION\""
 BANNER_CMD="node \"$BANNER_SCRIPT\""

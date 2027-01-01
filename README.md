@@ -15,6 +15,7 @@
 - Clickable `[Themes ▼]` menu with seven colour themes.
 - Clickable `[?]` help dialog with key bindings.
 - Slash command output shown in the Qwen Code panel.
+- Interactive questions switch to the Qwen TUI window for answers.
 - Version checks for tmux, Node.js, jq and Qwen Code.
 
 ## Requirements

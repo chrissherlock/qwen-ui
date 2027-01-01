@@ -67,6 +67,7 @@ applyThemePalette(loadTheme());
 const transcript = [];
 const pendingTools = new Map();
 const approvalQueue = [];
+const pendingQuestionRequests = new Map();
 const history = [];
 
 let historyPos = 0;
@@ -78,6 +79,7 @@ let messageHasToolUse = false;
 let turnActive = false;
 let scrollOffset = 0;
 let renderTimer = null;
+let questionReturnTarget = null;
 let eventsOffset = 0;
 let eventsRemainder = '';
 let conversationEventCount = 0;
@@ -278,7 +280,7 @@ function appendUserBlock(text) {
   addBlock('user', value);
 }
 
-function qwenWindowTarget() {
+function windowTargetByName(name) {
   if (!SESSION) return null;
   try {
     const out = execFileSync(
@@ -287,8 +289,40 @@ function qwenWindowTarget() {
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
     );
     for (const line of out.split('\n')) {
-      const [index, name] = line.split('\t');
-      if (name === 'Qwen TUI') return `=${SESSION}:${index}`;
+      const [index, windowName] = line.split('\t');
+      if (windowName === name) return `=${SESSION}:${index}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function qwenWindowTarget() {
+  return windowTargetByName('Qwen TUI');
+}
+
+function selectWindow(target) {
+  if (!SESSION || !target) return false;
+  try {
+    execFileSync('tmux', ['select-window', '-t', target], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function activeWindowTarget() {
+  if (!SESSION) return null;
+  try {
+    const out = execFileSync(
+      'tmux',
+      ['list-windows', '-t', `=${SESSION}`, '-F', '#{window_active}\t#{window_index}'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    for (const line of out.split('\n')) {
+      const [active, index] = line.split('\t');
+      if (active === '1' && index) return `=${SESSION}:${index}`;
     }
   } catch {
     return null;
@@ -464,6 +498,34 @@ function queueApproval(requestId, toolName, inputValue) {
   scheduleRender();
 }
 
+function handleQuestionRequest(requestId, request) {
+  pendingQuestionRequests.set(requestId, request.tool_use_id || null);
+  const target = qwenWindowTarget();
+  const active = activeWindowTarget();
+  if (target && active !== target) {
+    questionReturnTarget = active;
+    selectWindow(target);
+  }
+  setStatus('Question pending — answer in the Qwen TUI window', 'warn');
+}
+
+function resolveQuestionRequest(requestId) {
+  if (!pendingQuestionRequests.delete(requestId)) return;
+  if (pendingQuestionRequests.size > 0) return;
+  const target = qwenWindowTarget();
+  if (target && questionReturnTarget && activeWindowTarget() === target) {
+    selectWindow(questionReturnTarget);
+  }
+  questionReturnTarget = null;
+  if (pendingTools.size > 0) {
+    setStatus(describeTools());
+  } else if (turnActive) {
+    setStatus('Thinking…');
+  } else {
+    setStatus('Ready', 'idle');
+  }
+}
+
 function respondApproval(allowed) {
   const approval = approvalQueue.shift();
   if (!approval) return;
@@ -499,7 +561,12 @@ function handleEvent(ev) {
           messageHasToolUse = false;
           setStatus('Thinking…');
         } else if (block && block.type === 'tool_result') {
-          if (block.tool_use_id) pendingTools.delete(block.tool_use_id);
+          if (block.tool_use_id) {
+            pendingTools.delete(block.tool_use_id);
+            for (const [requestId, toolUseId] of pendingQuestionRequests) {
+              if (toolUseId && toolUseId === block.tool_use_id) resolveQuestionRequest(requestId);
+            }
+          }
           if (pendingTools.size > 0) {
             setStatus(describeTools());
           } else if (turnActive) {
@@ -564,8 +631,15 @@ function handleEvent(ev) {
   } else if (ev.type === 'control_request') {
     const request = ev.request;
     if (request && request.subtype === 'can_use_tool' && typeof ev.request_id === 'string') {
-      queueApproval(ev.request_id, request.tool_name || 'tool', request.input);
+      if (request.tool_name === 'ask_user_question') {
+        handleQuestionRequest(ev.request_id, request);
+      } else {
+        queueApproval(ev.request_id, request.tool_name || 'tool', request.input);
+      }
     }
+  } else if (ev.type === 'control_response') {
+    const requestId = ev.response && ev.response.request_id;
+    if (typeof requestId === 'string') resolveQuestionRequest(requestId);
   }
   scheduleRender();
 }
