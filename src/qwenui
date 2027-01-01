@@ -328,7 +328,7 @@ apply_theme() {
   tmux set-option -t "$SESSION" status-left-length 24
   tmux set-option -t "$SESSION" status-style "bg=$surface,fg=$gray"
   tmux set-option -t "$SESSION" status-left-style "bg=$surface,fg=$accent,bold"
-  tmux set-option -t "$SESSION" status-right-style "bg=$surface,fg=$gray"
+  tmux set-option -t "$SESSION" status-right-style default
   tmux set-option -t "$SESSION" window-status-style "fg=$gray"
   tmux set-option -t "$SESSION" window-status-current-style "fg=$accent,bold"
   for index in $(tmux list-windows -t "=$SESSION" -F '#{window_index}' 2>/dev/null); do
