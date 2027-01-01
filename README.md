@@ -13,6 +13,7 @@
 - Esc and Ctrl+C cancellation for active responses.
 - Clickable `[Commands ▼]` menu with grouped slash commands.
 - Clickable `[Themes ▼]` menu with seven colour themes.
+- Clickable `[?]` help dialog with key bindings.
 - Slash command output shown in the Qwen Code panel.
 - Version checks for tmux, Node.js, jq and Qwen Code.
 
@@ -106,8 +107,10 @@ qwenui --detach
 - `[Commands ▼]` opens the command menu. Select a group, then select a command. The command is added to the text prompt.
 - `[Themes ▼]` opens the theme menu. Select a theme to apply it immediately.
 - `[clear]` clears the output for its panel.
+- `[?]` opens the key bindings dialog. Press Esc or click its `[x]` to close it.
 - `[x]` closes the tmux session.
 - Drag the vertical divider to resize the lower panes.
+- Use the mouse wheel or trackpad to scroll the Qwen Code and Tool calls panels.
 
 ## Themes
 
@@ -136,14 +139,15 @@ Theme colours apply to tmux borders, the status bar, the header, the Qwen Code p
 
 | File | Purpose |
 | --- | --- |
-| `qwenui` | Main launcher and option parser. |
-| `qwen-entry-banner.js` | Top banner rendering. |
-| `qwen-entry-ui.js` | Qwen Code panel and input handling. |
-| `qwen-entry-follow.js` | Event stream follower for the Tool calls panel. |
-| `qwen-entry-tools.jq` | Tool call formatter. |
-| `qwen-entry-tool-colors.js` | Live tool panel colour mapping. |
-| `qwen-entry-commands.js` | Command menu definition and binding installer. |
-| `qwen-entry-themes.js` | Theme palettes and theme menu installer. |
+| `src/qwenui` | Main launcher and option parser. |
+| `src/qwen-entry-banner.js` | Top banner rendering. |
+| `src/qwen-entry-ui.js` | Qwen Code panel and input handling. |
+| `src/qwen-entry-follow.js` | Event stream follower for the Tool calls panel. |
+| `src/qwen-entry-tools.jq` | Tool call formatter. |
+| `src/qwen-entry-tool-colors.js` | Live tool panel colour mapping. |
+| `src/qwen-entry-commands.js` | Command menu definition and binding installer. |
+| `src/qwen-entry-themes.js` | Theme palettes and theme menu installer. |
+| `src/qwen-entry-help.js` | Key bindings help dialog. |
 | `install.sh` | Dependency check and installer. |
 | `package.json` | CommonJS marker for Node.js. |
 

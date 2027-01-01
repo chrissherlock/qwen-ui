@@ -22,6 +22,7 @@ BANNER_SCRIPT="${QWEN_ENTRY_BANNER:-$SCRIPT_DIR/qwen-entry-banner.js}"
 COMMAND_MENU="${QWEN_ENTRY_COMMAND_MENU:-$SCRIPT_DIR/qwen-entry-commands.js}"
 THEMES_SCRIPT="${QWEN_ENTRY_THEMES:-$SCRIPT_DIR/qwen-entry-themes.js}"
 TOOL_COLORS="${QWEN_ENTRY_TOOL_COLORS:-$SCRIPT_DIR/qwen-entry-tool-colors.js}"
+HELP_SCRIPT="${QWEN_ENTRY_HELP:-$SCRIPT_DIR/qwen-entry-help.js}"
 BANNER_HEIGHT="${QWEN_ENTRY_BANNER_HEIGHT:-6}"
 MIN_TMUX_VERSION="3.7"
 MIN_NODE_VERSION="22.16.0"
@@ -269,6 +270,11 @@ if [[ ! -f "$TOOL_COLORS" ]]; then
   exit 1
 fi
 
+if [[ ! -f "$HELP_SCRIPT" ]]; then
+  echo "qwenui: help dialog script not found: $HELP_SCRIPT" >&2
+  exit 1
+fi
+
 if [[ -n "$THEME_NAME" ]]; then
   if ! THEME_NAME="$(node "$THEMES_SCRIPT" --set "$THEME_NAME" 2>/dev/null)"; then
     die "unknown theme. Run qwenui --list-themes."
@@ -308,9 +314,10 @@ apply_theme() {
   accent="${THEME_ACCENT:-$accent}"
   border="${THEME_BORDER:-$border}"
   red="${THEME_RED:-$red}"
-  local border_format="#{?#{==:#{pane_index},0},─#{R:─,#{e|-:#{pane_width},6}}#[range=control|6]#[fg=$red][x]#[default]#[norange], #{pane_title} #{?#{==:#{pane_index},1},#[range=control|3]#[fg=$accent][Commands ▼]#[default]#[norange] #[range=control|2]#[fg=$accent][Themes ▼]#[default]#[norange] #[range=control|4],#[range=control|5]}#[fg=$accent][clear]#[default]#[norange] }"
+  local border_format="#{?#{==:#{pane_index},0},─#{R:─,#{e|-:#{pane_width},10}}#[range=control|1]#[fg=$accent][?]#[default]#[norange] #[range=control|6]#[fg=$red][x]#[default]#[norange], #{pane_title} #{?#{==:#{pane_index},1},#[range=control|3]#[fg=$accent][Commands ▼]#[default]#[norange] #[range=control|2]#[fg=$accent][Themes ▼]#[default]#[norange] #[range=control|4],#[range=control|5]}#[fg=$accent][clear]#[default]#[norange] }"
   node "$COMMAND_MENU" --install
   node "$THEMES_SCRIPT" --install --session "$SESSION" --launcher "$SELF_SCRIPT"
+  tmux bind-key -T root MouseUp1Control1 display-popup -E -w 72 -h 24 -T "Key bindings" "node \"$HELP_SCRIPT\""
   tmux bind-key -T root WheelUpPane if-shell -F '#{==:#{pane_title},Qwen Code}' 'send-keys C-y' 'copy-mode -euH'
   tmux bind-key -T root WheelDownPane if-shell -F '#{==:#{pane_title},Qwen Code}' 'send-keys C-e' 'copy-mode -edH'
   tmux bind-key -T root MouseDown1Control4 send-keys -t '{mouse}' C-l

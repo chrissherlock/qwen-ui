@@ -29,7 +29,7 @@ RUNTIME_FILES=(
   qwen-entry-commands.js
   qwen-entry-themes.js
   qwen-entry-tool-colors.js
-  package.json
+  qwen-entry-help.js
 )
 
 usage() {
@@ -356,7 +356,7 @@ cleanup() {
 trap cleanup EXIT
 
 prepare_sources() {
-  if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/qwenui" ]]; then
+  if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/src/qwenui" ]]; then
     SOURCE_DIR="$SCRIPT_DIR"
     return 0
   fi
@@ -384,9 +384,11 @@ BIN_DIR="$PREFIX/bin"
 mkdir -p "$SHARE_DIR" "$BIN_DIR"
 
 for file in "${RUNTIME_FILES[@]}"; do
-  [[ -f "$SOURCE_DIR/$file" ]] || die "missing runtime file: $SOURCE_DIR/$file"
-  cp -f "$SOURCE_DIR/$file" "$SHARE_DIR/$file"
+  [[ -f "$SOURCE_DIR/src/$file" ]] || die "missing runtime file: $SOURCE_DIR/src/$file"
+  cp -f "$SOURCE_DIR/src/$file" "$SHARE_DIR/$file"
 done
+[[ -f "$SOURCE_DIR/package.json" ]] || die "missing package file: $SOURCE_DIR/package.json"
+cp -f "$SOURCE_DIR/package.json" "$SHARE_DIR/package.json"
 chmod +x "$SHARE_DIR/qwenui"
 ln -sf "$SHARE_DIR/qwenui" "$BIN_DIR/qwenui"
 
