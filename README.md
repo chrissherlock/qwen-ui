@@ -16,7 +16,7 @@
 - Clickable `[?]` help dialog with key bindings.
 - Slash command output shown in the Qwen Code panel.
 - Interactive questions switch to the Qwen TUI window for answers.
-- Status bar with context usage, token totals and optional Token Plan remaining credits.
+- Status bar with context usage, session and monthly token totals.
 - Version checks for tmux, Node.js, jq and Qwen Code.
 
 ## Requirements
@@ -128,20 +128,6 @@ Available themes:
 
 Theme colours apply to tmux borders, the status bar, the header, the Qwen Code panel and the Tool calls panel. The selected theme is stored in `~/.config/qwen-ui/theme` and restored on the next launch.
 
-## Token Plan quota
-
-The status bar can show remaining Token Plan credits from the QwenCloud console.
-
-Set the `QWEN_CLOUD_COOKIE` environment variable to a `Cookie` header from `https://home.qwencloud.com/billing/subscription/token-plan-individual`.
-
-Alternatively, write the cookie header to `~/.config/qwen-ui/qwen-cloud-cookie` and run `chmod 600` on the file.
-
-The quota reader refuses a cookie file that other users can read or write.
-
-The cookie uses the QwenCloud web session. It expires when the console session expires. Restart `qwenui` after you set the environment variable.
-
-The quota text uses the non-public console API. QwenCloud does not document this API, so a QwenCloud change can break the display.
-
 ## Environment variables
 
 | Variable | Description |
@@ -150,7 +136,6 @@ The quota text uses the non-public console API. QwenCloud does not document this
 | `QWEN_ENTRY_REPO` | Default workspace directory. |
 | `QWEN_ENTRY_THEME_FILE` | Custom theme file path. |
 | `QWEN_ENTRY_BANNER_HEIGHT` | Header height in rows. Default is 6. |
-| `QWEN_CLOUD_COOKIE` | QwenCloud console cookie header for Token Plan quota. |
 
 ## Files
 
@@ -165,7 +150,6 @@ The quota text uses the non-public console API. QwenCloud does not document this
 | `src/qwen-entry-commands.js` | Command menu definition and binding installer. |
 | `src/qwen-entry-themes.js` | Theme palettes and theme menu installer. |
 | `src/qwen-entry-help.js` | Key bindings help dialog. |
-| `src/qwen-entry-plan.js` | QwenCloud Token Plan quota fetcher. |
 | `install.sh` | Dependency check and installer. |
 | `package.json` | CommonJS marker for Node.js. |
 

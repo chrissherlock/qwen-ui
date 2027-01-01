@@ -7,7 +7,6 @@ const path = require('path');
 const { StringDecoder } = require('string_decoder');
 const { execFileSync } = require('child_process');
 const { loadTheme } = require(path.join(__dirname, 'qwen-entry-themes.js'));
-const planQuota = require(path.join(__dirname, 'qwen-entry-plan.js'));
 
 function readArg(name, fallback) {
   const idx = process.argv.indexOf(name);
@@ -97,10 +96,12 @@ let usageTotals = { input: 0, output: 0, cached: 0 };
 let usageFilePath = '';
 let usageOffset = 0;
 let usageRemainder = '';
+let monthlyTotals = { input: 0, output: 0 };
+let monthlyUsageFilePath = '';
+let monthlyUsageOffset = 0;
+let monthlyUsageRemainder = '';
 let tokenStatusTimer = null;
 let lastTokenStatus = null;
-let planStatusText = '';
-let planRefreshInFlight = false;
 
 function codePointLength(value) {
   let count = 0;
@@ -605,13 +606,14 @@ function formatTokenCount(value) {
 }
 
 function buildTokenStatusText() {
+  const accent = currentTheme ? currentTheme.accent : '#8B7CF6';
+  const label = (name) => `#[fg=${accent}]${name}#[default]`;
   const parts = [];
   const windowSize = contextWindowSize > 0 ? contextWindowSize : DEFAULT_CONTEXT_WINDOW;
   const percent = promptTokens > 0 ? (promptTokens / windowSize) * 100 : 0;
-  parts.push(`Context ${formatTokenCount(promptTokens)}/${formatTokenCount(windowSize)} (${percent.toFixed(1)}%)`);
-  parts.push(`session input ${formatTokenCount(usageTotals.input)} (cached ${formatTokenCount(usageTotals.cached)})`);
-  parts.push(`session output ${formatTokenCount(usageTotals.output)}`);
-  if (planStatusText) parts.push(planStatusText);
+  parts.push(`${label('Context')} ${formatTokenCount(promptTokens)}/${formatTokenCount(windowSize)} (${percent.toFixed(1)}%)`);
+  parts.push(`${label('sess')} in ${formatTokenCount(usageTotals.input)} (cached ${formatTokenCount(usageTotals.cached)}) out ${formatTokenCount(usageTotals.output)}`);
+  parts.push(`${label('month')} in ${formatTokenCount(monthlyTotals.input)} out ${formatTokenCount(monthlyTotals.output)}`);
   return parts.join(' · ');
 }
 
@@ -622,24 +624,6 @@ function initializeTokenStatus() {
   }
   contextWindowSize = contextWindowForModel(currentModel);
   scheduleTokenStatusUpdate();
-}
-
-async function refreshPlanQuota() {
-  if (planRefreshInFlight) return;
-  planRefreshInFlight = true;
-  try {
-    const result = await planQuota.fetchPlanQuota();
-    if (result.status === 'error' && planStatusText) return;
-    const next = planQuota.buildPlanStatusText(result);
-    if (next !== planStatusText) {
-      planStatusText = next;
-      scheduleTokenStatusUpdate();
-    }
-  } catch {
-    // Keep the previous quota text on unexpected failures.
-  } finally {
-    planRefreshInFlight = false;
-  }
 }
 
 function applyTokenStatus() {
@@ -727,6 +711,59 @@ function pollUsage() {
       usageTotals.input += Number(record.inputTokens) || 0;
       usageTotals.output += Number(record.outputTokens) || 0;
       usageTotals.cached += Number(record.cachedTokens) || 0;
+      changed = true;
+    }
+    if (changed) scheduleTokenStatusUpdate();
+  } catch {
+    // Keep polling if the usage file is temporarily unavailable.
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function pollMonthlyUsage() {
+  const file = usagePathForNow();
+  if (file !== monthlyUsageFilePath) {
+    monthlyUsageFilePath = file;
+    monthlyUsageOffset = 0;
+    monthlyUsageRemainder = '';
+    monthlyTotals = { input: 0, output: 0 };
+  }
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    return;
+  }
+  if (stat.size < monthlyUsageOffset) {
+    monthlyUsageOffset = 0;
+    monthlyUsageRemainder = '';
+    monthlyTotals = { input: 0, output: 0 };
+  }
+  if (stat.size <= monthlyUsageOffset) return;
+
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const length = stat.size - monthlyUsageOffset;
+    const buffer = Buffer.allocUnsafe(length);
+    const read = fs.readSync(fd, buffer, 0, length, monthlyUsageOffset);
+    monthlyUsageOffset += read;
+    const chunk = monthlyUsageRemainder + buffer.subarray(0, read).toString('utf8');
+    const lines = chunk.split('\n');
+    monthlyUsageRemainder = lines.pop() || '';
+    let changed = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let record;
+      try {
+        record = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+      monthlyTotals.input += Number(record.inputTokens) || 0;
+      monthlyTotals.output += Number(record.outputTokens) || 0;
       changed = true;
     }
     if (changed) scheduleTokenStatusUpdate();
@@ -1143,17 +1180,21 @@ process.on('SIGINT', () => {
 process.on('exit', cleanup);
 
 setInterval(pollEvents, 50);
-setInterval(pollUsage, 500);
-setInterval(refreshPlanQuota, 300000);
+setInterval(() => {
+  pollUsage();
+  pollMonthlyUsage();
+}, 500);
 setInterval(() => {
   const theme = loadTheme();
   if (!currentTheme || theme.name !== currentTheme.name) {
     applyThemePalette(theme);
+    lastTokenStatus = null;
+    scheduleTokenStatusUpdate();
     scheduleRender();
   }
 }, 250);
+pollMonthlyUsage();
 initializeTokenStatus();
 pollEvents();
 pollUsage();
-refreshPlanQuota();
 scheduleRender();
