@@ -77,6 +77,7 @@ const history = [];
 
 let historyPos = 0;
 let input = '';
+let cursorPos = 0;
 let statusText = 'Ready';
 let statusKind = 'idle';
 let currentAssistantBlock = null;
@@ -107,6 +108,46 @@ function codePointLength(value) {
   let count = 0;
   for (const _ of value) count++;
   return count;
+}
+
+function setInput(value, cursor = null) {
+  input = value;
+  const length = codePointLength(input);
+  cursorPos = cursor == null ? length : Math.max(0, Math.min(cursor, length));
+}
+
+function insertInput(text) {
+  const chars = [...input];
+  const pos = Math.max(0, Math.min(cursorPos, chars.length));
+  chars.splice(pos, 0, ...text);
+  setInput(chars.join(''), pos + codePointLength(text));
+}
+
+function deleteInputBackward() {
+  const chars = [...input];
+  const pos = Math.max(0, Math.min(cursorPos, chars.length));
+  if (pos === 0) return;
+  chars.splice(pos - 1, 1);
+  setInput(chars.join(''), pos - 1);
+}
+
+function deleteInputForward() {
+  const chars = [...input];
+  const pos = Math.max(0, Math.min(cursorPos, chars.length));
+  if (pos >= chars.length) return;
+  chars.splice(pos, 1);
+  setInput(chars.join(''), pos);
+}
+
+function deleteInputWordBackward() {
+  const chars = [...input];
+  const pos = Math.max(0, Math.min(cursorPos, chars.length));
+  let start = pos;
+  while (start > 0 && /\s/.test(chars[start - 1])) start--;
+  while (start > 0 && !/\s/.test(chars[start - 1])) start--;
+  if (start === pos) return;
+  chars.splice(start, pos - start);
+  setInput(chars.join(''), start);
 }
 
 function clipLine(value, maxWidth) {
@@ -252,11 +293,15 @@ function render() {
     const prompt = '> ';
     const available = Math.max(4, safeWidth - prompt.length);
     const inputChars = [...input];
-    const shown = inputChars.length > available
-      ? inputChars.slice(inputChars.length - available).join('')
-      : input;
+    const cursorIndex = Math.max(0, Math.min(cursorPos, inputChars.length));
+    let start = 0;
+    if (inputChars.length > available) {
+      start = Math.max(0, Math.min(inputChars.length - available, cursorIndex - available + 1));
+    }
+    const end = Math.min(inputChars.length, start + available);
+    const shown = inputChars.slice(start, end).join('');
     inputRow = ANSI.user + prompt + ANSI.reset + shown;
-    cursorCol = Math.min(width, 1 + prompt.length + codePointLength(shown));
+    cursorCol = Math.min(width, 1 + prompt.length + Math.max(0, cursorIndex - start));
   }
 
   rowsOut.push(statusRow);
@@ -963,7 +1008,7 @@ function submitInput() {
   }
   history.push(text);
   historyPos = history.length;
-  input = '';
+  setInput('', 0);
   turnActive = true;
   currentAssistantBlock = null;
   pendingTools.clear();
@@ -984,17 +1029,41 @@ function handleSpecialKey(sequence) {
   } else if (sequence === '\x1b[A') {
     if (history.length > 0 && historyPos > 0) {
       historyPos--;
-      input = history[historyPos];
+      setInput(history[historyPos]);
       scheduleRender();
     }
   } else if (sequence === '\x1b[B') {
     if (historyPos < history.length - 1) {
       historyPos++;
-      input = history[historyPos];
+      setInput(history[historyPos]);
     } else {
       historyPos = history.length;
-      input = '';
+      setInput('', 0);
     }
+    scheduleRender();
+  } else if (sequence === '\x1b[D') {
+    if (cursorPos > 0) {
+      cursorPos--;
+      scheduleRender();
+    }
+  } else if (sequence === '\x1b[C') {
+    if (cursorPos < codePointLength(input)) {
+      cursorPos++;
+      scheduleRender();
+    }
+  } else if (sequence === '\x1b[H' || sequence === '\x1b[1~' || sequence === '\x1bOH') {
+    if (cursorPos !== 0) {
+      cursorPos = 0;
+      scheduleRender();
+    }
+  } else if (sequence === '\x1b[F' || sequence === '\x1b[4~' || sequence === '\x1bOF') {
+    const endPos = codePointLength(input);
+    if (cursorPos !== endPos) {
+      cursorPos = endPos;
+      scheduleRender();
+    }
+  } else if (sequence === '\x1b[3~') {
+    deleteInputForward();
     scheduleRender();
   }
 }
@@ -1014,6 +1083,12 @@ function handleKeys(data) {
           handleSpecialKey(sequence);
         }
         i = Math.min(j + 1, data.length);
+        continue;
+      }
+      if (data[i + 1] === 'O') {
+        const sequence = data.slice(i, Math.min(i + 3, data.length));
+        if (approvalQueue.length === 0) handleSpecialKey(sequence);
+        i = Math.min(i + 3, data.length);
         continue;
       }
       if (approvalQueue.length > 0) {
@@ -1039,7 +1114,7 @@ function handleKeys(data) {
       continue;
     }
     if (ch === '\x7f' || ch === '\b') {
-      input = [...input].slice(0, -1).join('');
+      deleteInputBackward();
       scheduleRender();
       i++;
       continue;
@@ -1051,7 +1126,7 @@ function handleKeys(data) {
     }
     if (ch === '\x03') {
       if (input !== '') {
-        input = '';
+        setInput('', 0);
         historyPos = history.length;
         scheduleRender();
       } else if (turnActive || pendingTools.size > 0) {
@@ -1073,13 +1148,13 @@ function handleKeys(data) {
       continue;
     }
     if (ch === '\x15') {
-      input = '';
+      setInput('', 0);
       scheduleRender();
       i++;
       continue;
     }
     if (ch === '\x17') {
-      input = input.replace(/\S+\s*$/, '');
+      deleteInputWordBackward();
       scheduleRender();
       i++;
       continue;
@@ -1094,7 +1169,7 @@ function handleKeys(data) {
       continue;
     }
     if (ch >= ' ' && ch !== '\x7f') {
-      input += ch;
+      insertInput(ch);
       scheduleRender();
     }
     i++;
