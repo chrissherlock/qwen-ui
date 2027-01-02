@@ -76,15 +76,26 @@ function poll() {
   if (size < pos) reset();
   if (size <= pos) return;
 
-  const length = Math.min(size - pos, MAX_READ);
-  let buf;
+  let remaining = size - pos;
   let fd;
   try {
     fd = fs.openSync(EVENTS_PATH, 'r');
-    buf = Buffer.allocUnsafe(length);
-    const read = fs.readSync(fd, buf, 0, length, pos);
-    buf = buf.subarray(0, read);
-    pos += read;
+    while (remaining > 0) {
+      const length = Math.min(remaining, MAX_READ);
+      const buf = Buffer.allocUnsafe(length);
+      const read = fs.readSync(fd, buf, 0, length, pos);
+      if (read <= 0) break;
+      pos += read;
+      remaining -= read;
+      pending += decoder.write(buf.subarray(0, read));
+      let nl;
+      while ((nl = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, nl);
+        pending = pending.slice(nl + 1);
+        handleLine(line);
+      }
+      if (pending.length > MAX_PENDING) pending = '';
+    }
   } catch {
     return;
   } finally {
@@ -92,15 +103,6 @@ function poll() {
       try { fs.closeSync(fd); } catch {}
     }
   }
-
-  pending += decoder.write(buf);
-  let nl;
-  while ((nl = pending.indexOf('\n')) >= 0) {
-    const line = pending.slice(0, nl);
-    pending = pending.slice(nl + 1);
-    handleLine(line);
-  }
-  if (pending.length > MAX_PENDING) pending = '';
 }
 
 setInterval(poll, POLL_MS);
