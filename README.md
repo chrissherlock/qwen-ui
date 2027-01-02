@@ -15,6 +15,7 @@
 - Clickable `[Themes ▼]` menu with seven colour themes.
 - Clickable `[?]` help dialog with key bindings.
 - Slash command output shown in the Qwen Code panel.
+- Approval Mode dialog opens in the Qwen TUI window, including YOLO mode.
 - Interactive questions switch to the Qwen TUI window for answers.
 - Status bar with context usage, session and monthly token totals.
 - Version checks for tmux, Node.js, jq and Qwen Code.
@@ -76,7 +77,7 @@ If a Linux distribution provides a Node.js older than 22.16.0, install a newer N
 qwenui
 ```
 
-By default, `qwenui` starts or attaches to a tmux session named `qwen-ui` for the current working directory.
+By default, `qwenui` starts or attaches to a tmux session named `qwen-ui` for the current working directory. The approval mode options apply when a new Qwen Code session starts.
 
 ### Command options
 
@@ -85,6 +86,8 @@ By default, `qwenui` starts or attaches to a tmux session named `qwen-ui` for th
 | `-s`, `--session NAME` | Set the tmux session name. |
 | `-r`, `--repo PATH` | Set the workspace directory. |
 | `-t`, `--theme NAME` | Select a colour theme. |
+| `--approval-mode MODE` | Start Qwen Code in `plan`, `default`, `auto-edit`, `auto` or `yolo` mode. |
+| `-y`, `--yolo` | Start Qwen Code in YOLO mode. |
 | `--list-themes` | List available themes. |
 | `--detach` | Start or update the session without attaching. |
 | `--status` | Report whether the session is running. |
@@ -98,6 +101,8 @@ Examples:
 qwenui --repo ~/repos/entry
 qwenui --session work --repo ~/repos/work
 qwenui --theme Nord
+qwenui --approval-mode yolo
+qwenui --yolo
 qwenui --list-themes
 qwenui --status
 qwenui --kill

@@ -29,6 +29,8 @@ MIN_NODE_VERSION="22.16.0"
 MIN_JQ_VERSION="1.6"
 MIN_QWEN_VERSION="0.36.0"
 THEME_NAME=""
+APPROVAL_MODE=""
+YOLO_MODE=0
 NO_ATTACH=0
 THEME_CHANGED=0
 LIST_THEMES=0
@@ -46,12 +48,17 @@ Options:
   -s, --session NAME    Use this tmux session name (default: qwen-ui)
   -r, --repo PATH       Set the workspace directory (default: current directory)
   -t, --theme NAME      Select a colour theme
+      --approval-mode MODE
+                        Start Qwen Code in plan, default, auto-edit, auto or yolo mode
+  -y, --yolo            Start Qwen Code in YOLO mode
       --list-themes     List available colour themes
       --detach          Start or update the session without attaching
       --status          Report whether the session is running
       --kill            Stop the tmux session
   -h, --help            Show this help
   -V, --version         Show the version
+
+Approval mode options apply when qwenui starts a new Qwen Code session.
 EOF
 }
 
@@ -106,6 +113,20 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$THEME_NAME" ]] || die "option --theme requires a value."
       shift
       ;;
+    --approval-mode)
+      need_value "$@"
+      APPROVAL_MODE="$2"
+      shift 2
+      ;;
+    --approval-mode=*)
+      APPROVAL_MODE="${1#*=}"
+      [[ -n "$APPROVAL_MODE" ]] || die "option --approval-mode requires a value."
+      shift
+      ;;
+    -y|--yolo)
+      YOLO_MODE=1
+      shift
+      ;;
     --list-themes)
       LIST_THEMES=1
       shift
@@ -140,6 +161,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO="${REPO:-$PWD}"
+
+case "$APPROVAL_MODE" in
+  ""|plan|default|auto-edit|auto|yolo) ;;
+  *) die "invalid approval mode: $APPROVAL_MODE. Run qwenui --help." ;;
+esac
+if [[ -n "$APPROVAL_MODE" && "$YOLO_MODE" -eq 1 ]]; then
+  die "options --approval-mode and --yolo cannot be used together. Use --approval-mode yolo."
+fi
 
 version_ge() {
   awk -v have="$1" -v need="$2" 'BEGIN {
@@ -284,7 +313,14 @@ fi
 
 mkdir -p "$(dirname "$EVENTS")" "$(dirname "$INPUT")"
 
-QWEN_CMD="qwen --json-file \"$EVENTS\" --input-file \"$INPUT\"; tmux kill-session -t \"=$SESSION\" 2>/dev/null || true"
+QWEN_MODE_ARGS=""
+if [[ -n "$APPROVAL_MODE" ]]; then
+  QWEN_MODE_ARGS=" --approval-mode $APPROVAL_MODE"
+fi
+if [[ "$YOLO_MODE" -eq 1 ]]; then
+  QWEN_MODE_ARGS=" --yolo"
+fi
+QWEN_CMD="qwen$QWEN_MODE_ARGS --json-file \"$EVENTS\" --input-file \"$INPUT\"; tmux kill-session -t \"=$SESSION\" 2>/dev/null || true"
 TOOL_CMD="node \"$TOOL_FOLLOWER\" \"$EVENTS\" | jq --unbuffered -C -r -R -f \"$TOOL_FILTER\" | node \"$TOOL_COLORS\""
 UI_CMD="node \"$UI_SCRIPT\" --events \"$EVENTS\" --input \"$INPUT\" --session \"$SESSION\""
 BANNER_CMD="node \"$BANNER_SCRIPT\""
@@ -380,6 +416,9 @@ if [[ "$APPLY_ONLY" -eq 1 ]]; then
 fi
 
 if tmux has-session -t "=$SESSION" 2>/dev/null; then
+  if [[ -n "$APPROVAL_MODE" || "$YOLO_MODE" -eq 1 ]]; then
+    echo "qwenui: approval mode options apply only when starting a new session; using the existing session." >&2
+  fi
   UI_WINDOW="$(window_index "qwen-entry")"
   QWEN_WINDOW="$(window_index "Qwen TUI")"
 

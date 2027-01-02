@@ -376,6 +376,72 @@ function selectWindow(target) {
   }
 }
 
+function captureQwenPaneLines() {
+  const target = qwenWindowTarget();
+  if (!target) return null;
+  try {
+    const out = execFileSync('tmux', ['capture-pane', '-p', '-t', target], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return out.split('\n');
+  } catch {
+    return null;
+  }
+}
+
+function approvalModeDialogVisible() {
+  const lines = captureQwenPaneLines();
+  if (!lines) return false;
+  const text = lines.join('\n');
+  return />\s*(?:Approval Mode|Apply To)\b/.test(text)
+    || text.includes('Use Enter to select, Tab to configure scope')
+    || text.includes('Use Enter to apply scope, Tab to go back');
+}
+
+function scheduleApprovalModeDialog(baseline) {
+  let attempts = 0;
+  let switched = false;
+  let returnTarget = windowTargetByName('qwen-entry') || activeWindowTarget();
+  if (!returnTarget) returnTarget = `=${SESSION}:0`;
+  const tick = () => {
+    if (!SESSION) {
+      turnActive = false;
+      setStatus('Ready', 'idle');
+      return;
+    }
+    if (approvalModeDialogVisible()) {
+      if (!switched) {
+        const target = qwenWindowTarget();
+        if (target && selectWindow(target)) {
+          switched = true;
+          setStatus('Approval Mode — choose a mode in the Qwen TUI window', 'warn');
+        }
+      }
+      if (switched) {
+        setTimeout(tick, 150);
+        return;
+      }
+    } else if (switched) {
+      if (returnTarget && activeWindowTarget() !== returnTarget) selectWindow(returnTarget);
+      turnActive = false;
+      setStatus('Done', 'done');
+      return;
+    }
+    attempts++;
+    if (attempts < 40) {
+      setTimeout(tick, 120);
+      return;
+    }
+    const after = captureQwenRows();
+    const lines = after ? extractInlineOutput(baseline, after) : null;
+    if (lines && lines.length) addBlock('assistant', lines.join('\n'));
+    turnActive = false;
+    setStatus('Done', 'done');
+  };
+  setTimeout(tick, 100);
+}
+
 function activeWindowTarget() {
   if (!SESSION) return null;
   try {
@@ -990,6 +1056,7 @@ function submitInput() {
   if (!text) return;
   const isSlash = text.startsWith('/');
   const commandName = isSlash ? text.slice(1).split(/\s+/)[0].toLowerCase() : '';
+  const approvalModeDialog = /^\/approval-mode\s*$/i.test(text);
   let baseline = null;
   let eventMark = conversationEventCount;
   if (isSlash) {
@@ -1014,6 +1081,11 @@ function submitInput() {
   pendingTools.clear();
   messageHasToolUse = false;
   scrollOffset = 0;
+  if (approvalModeDialog) {
+    setStatus('Opening Approval Mode…', 'active');
+    scheduleApprovalModeDialog(baseline);
+    return;
+  }
   setStatus(isSlash ? 'Running command…' : 'Thinking…');
   if (isSlash) scheduleSlashCapture(baseline, eventMark);
 }
