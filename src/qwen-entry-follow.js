@@ -2,14 +2,18 @@
 'use strict';
 
 const fs = require('fs');
+const { StringDecoder } = require('string_decoder');
 
 const EVENTS_PATH = process.argv[2] || process.env.HOME + '/.cache/qwen-entry/events.jsonl';
 const POLL_MS = 100;
 const MAX_READ = 256 * 1024;
+const MAX_PENDING = 4 * 1024 * 1024;
 
 let pos = 0;
 let headLine = null;
 let sessionId = null;
+let pending = '';
+const decoder = new StringDecoder('utf8');
 
 function readHead() {
   let fd;
@@ -29,13 +33,38 @@ function readHead() {
   }
 }
 
+function reset() {
+  pos = 0;
+  pending = '';
+  sessionId = null;
+  decoder.end();
+}
+
+function handleLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let ev;
+  try {
+    ev = JSON.parse(trimmed);
+  } catch {
+    return;
+  }
+  if (!ev || typeof ev !== 'object') return;
+  const sid = typeof ev.session_id === 'string' && ev.session_id ? ev.session_id : null;
+  if (sid) {
+    if (sessionId === null) sessionId = sid;
+    else if (sid !== sessionId) sessionId = sid;
+    if (sid !== sessionId) return;
+  }
+  process.stdout.write(trimmed + '\n');
+}
+
 function poll() {
   const head = readHead();
   if (head === null) return;
   if (head !== headLine) {
     headLine = head;
-    pos = 0;
-    sessionId = null;
+    reset();
   }
 
   let size;
@@ -44,10 +73,7 @@ function poll() {
   } catch {
     return;
   }
-  if (size < pos) {
-    pos = 0;
-    sessionId = null;
-  }
+  if (size < pos) reset();
   if (size <= pos) return;
 
   const length = Math.min(size - pos, MAX_READ);
@@ -58,6 +84,7 @@ function poll() {
     buf = Buffer.allocUnsafe(length);
     const read = fs.readSync(fd, buf, 0, length, pos);
     buf = buf.subarray(0, read);
+    pos += read;
   } catch {
     return;
   } finally {
@@ -66,31 +93,14 @@ function poll() {
     }
   }
 
-  let offset = 0;
-  while (offset < buf.length) {
-    const nl = buf.indexOf(10, offset);
-    if (nl < 0) break;
-    const line = buf.subarray(offset, nl).toString('utf8').trim();
-    const lineBytes = nl - offset + 1;
-    if (line === '') {
-      pos += lineBytes;
-      offset = nl + 1;
-      continue;
-    }
-    let ev;
-    try {
-      ev = JSON.parse(line);
-    } catch {
-      break;
-    }
-    if (!ev || typeof ev !== 'object') break;
-    const sid = typeof ev.session_id === 'string' ? ev.session_id : null;
-    if (sessionId === null) sessionId = sid;
-    else if (sid !== null && sid !== sessionId) break;
-    process.stdout.write(line + '\n');
-    pos += lineBytes;
-    offset = nl + 1;
+  pending += decoder.write(buf);
+  let nl;
+  while ((nl = pending.indexOf('\n')) >= 0) {
+    const line = pending.slice(0, nl);
+    pending = pending.slice(nl + 1);
+    handleLine(line);
   }
+  if (pending.length > MAX_PENDING) pending = '';
 }
 
 setInterval(poll, POLL_MS);
